@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { X, Calendar, Clock, AlertCircle, Check } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { X, Calendar, Clock, AlertCircle, Check, User, Scissors } from 'lucide-react';
 import { useBooking } from '../../hooks';
 import { generateTimeSlots, validateBookingForm, isFormValid } from '../../utils';
 import { checkStaffAvailability } from '../../utils/dateUtils';
@@ -7,7 +7,7 @@ import { TimeSlot } from '../index';
 
 /**
  * Edit Appointment Modal Component
- * Allows users to modify existing appointments
+ * Allows users to modify existing appointments including services
  * @param {Object} props
  * @param {Object} props.appointment - The appointment to edit
  * @param {Array} props.services - All available services
@@ -17,6 +17,21 @@ import { TimeSlot } from '../index';
  */
 const EditAppointmentModal = ({ appointment, services, staff, onClose, onUpdate }) => {
     const { updateAppointment, appointments, loading } = useBooking();
+
+    // Parse the existing service IDs from the appointment
+    const getInitialServiceIds = () => {
+        if (appointment.serviceIds && Array.isArray(appointment.serviceIds)) {
+            return appointment.serviceIds;
+        }
+        // Try to match by service names if IDs not available
+        const names = appointment.serviceNames?.split(', ') || [];
+        return services
+            .filter(s => names.includes(s.name))
+            .map(s => s.id);
+    };
+
+    const [selectedServiceIds, setSelectedServiceIds] = useState(getInitialServiceIds);
+    const [selectedStaffId, setSelectedStaffId] = useState(appointment.staffId);
     const [formData, setFormData] = useState({
         date: appointment.date,
         time: appointment.time,
@@ -32,18 +47,58 @@ const EditAppointmentModal = ({ appointment, services, staff, onClose, onUpdate 
     const timeSlots = generateTimeSlots();
     const minDate = new Date().toISOString().split('T')[0];
 
-    // Get staff member details
-    const staffMember = staff.find(s => s.id === appointment.staffId);
+    // Calculate total price and duration based on selected services
+    const selectedServices = useMemo(() =>
+        services.filter(s => selectedServiceIds.includes(s.id)),
+        [services, selectedServiceIds]
+    );
+
+    const totalPrice = useMemo(() =>
+        selectedServices.reduce((sum, s) => sum + s.price, 0),
+        [selectedServices]
+    );
+
+    const totalDuration = useMemo(() =>
+        selectedServices.reduce((sum, s) => sum + s.duration, 0),
+        [selectedServices]
+    );
+
+    // Get selected staff member
+    const selectedStaff = useMemo(() =>
+        staff.find(s => s.id === selectedStaffId),
+        [staff, selectedStaffId]
+    );
+
+    // Toggle service selection
+    const toggleService = (serviceId) => {
+        setSelectedServiceIds(prev => {
+            if (prev.includes(serviceId)) {
+                return prev.filter(id => id !== serviceId);
+            }
+            return [...prev, serviceId];
+        });
+        // Reset time when services change (duration affects availability)
+        setFormData(prev => ({ ...prev, time: '' }));
+    };
+
+    // Handle staff change
+    const handleStaffChange = (staffId) => {
+        setSelectedStaffId(staffId);
+        // Reset time when staff changes
+        setFormData(prev => ({ ...prev, time: '' }));
+        setApiError(null);
+    };
 
     // Check if time slot is available
     const isSlotAvailable = (time) => {
+        if (!selectedStaffId || totalDuration === 0) return false;
         return checkStaffAvailability({
             date: formData.date,
             time: time,
-            staffId: appointment.staffId,
+            staffId: selectedStaffId,
             appointments: appointments,
             excludeAppointmentId: appointment.id,
-            duration: appointment.totalDuration
+            duration: totalDuration
         });
     };
 
@@ -51,6 +106,18 @@ const EditAppointmentModal = ({ appointment, services, staff, onClose, onUpdate 
     const handleSubmit = async (e) => {
         e.preventDefault();
         setApiError(null);
+
+        // Validate at least one service is selected
+        if (selectedServiceIds.length === 0) {
+            setApiError('Please select at least one service.');
+            return;
+        }
+
+        // Validate staff is selected
+        if (!selectedStaffId) {
+            setApiError('Please select a specialist.');
+            return;
+        }
 
         // Validate form
         const validationErrors = validateBookingForm(formData);
@@ -61,12 +128,22 @@ const EditAppointmentModal = ({ appointment, services, staff, onClose, onUpdate 
 
         // Check if selected time is still available
         if (!isSlotAvailable(formData.time)) {
-            setApiError(`Time slot ${formData.time} is no longer available for ${staffMember?.name}. Please select a different time.`);
+            setApiError(`Time slot ${formData.time} is no longer available for ${selectedStaff?.name}. Please select a different time.`);
             return;
         }
 
         try {
-            await updateAppointment(appointment.id, formData);
+            const updatedAppointment = {
+                ...formData,
+                serviceIds: selectedServiceIds,
+                serviceNames: selectedServices.map(s => s.name).join(', '),
+                staffId: selectedStaffId,
+                staffName: selectedStaff?.name,
+                totalPrice: totalPrice,
+                totalDuration: totalDuration
+            };
+
+            await updateAppointment(appointment.id, updatedAppointment);
             setSuccess(true);
             setTimeout(() => {
                 onUpdate();
@@ -82,6 +159,18 @@ const EditAppointmentModal = ({ appointment, services, staff, onClose, onUpdate 
         setFormData({ ...formData, date: newDate, time: '' });
         setApiError(null);
     };
+
+    // Group services by category
+    const servicesByCategory = useMemo(() => {
+        const grouped = {};
+        services.forEach(service => {
+            if (!grouped[service.category]) {
+                grouped[service.category] = [];
+            }
+            grouped[service.category].push(service);
+        });
+        return grouped;
+    }, [services]);
 
     return (
         <div className="modal-overlay" onClick={onClose}>
@@ -112,19 +201,86 @@ const EditAppointmentModal = ({ appointment, services, staff, onClose, onUpdate 
 
                 {/* Form */}
                 <form onSubmit={handleSubmit} className="edit-appointment-form">
-                    {/* Service & Staff Info (Read-only) */}
+                    {/* Services Selection Section */}
                     <div className="form-section">
-                        <h3 className="form-section__title">Service Details</h3>
-                        <div className="info-box">
-                            <p className="info-box__label">Services</p>
-                            <p className="info-box__value">{appointment.serviceNames}</p>
-                            <p className="info-box__meta">
-                                ${appointment.totalPrice} • {appointment.totalDuration} minutes
-                            </p>
+                        <h3 className="form-section__title">
+                            <Scissors className="icon-xs" />
+                            Select Services
+                        </h3>
+                        <div className="services-selection">
+                            {Object.entries(servicesByCategory).map(([category, categoryServices]) => (
+                                <div key={category} className="services-category">
+                                    <h4 className="services-category__title">
+                                        {category.charAt(0).toUpperCase() + category.slice(1)}
+                                    </h4>
+                                    <div className="services-checkboxes">
+                                        {categoryServices.map(service => (
+                                            <label
+                                                key={service.id}
+                                                className={`service-checkbox ${selectedServiceIds.includes(service.id) ? 'service-checkbox--selected' : ''}`}
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    checked={selectedServiceIds.includes(service.id)}
+                                                    onChange={() => toggleService(service.id)}
+                                                    className="service-checkbox__input"
+                                                />
+                                                <div className="service-checkbox__content">
+                                                    <span className="service-checkbox__name">{service.name}</span>
+                                                    <span className="service-checkbox__meta">
+                                                        ${service.price} • {service.duration} min
+                                                    </span>
+                                                </div>
+                                                {selectedServiceIds.includes(service.id) && (
+                                                    <Check className="service-checkbox__check" />
+                                                )}
+                                            </label>
+                                        ))}
+                                    </div>
+                                </div>
+                            ))}
                         </div>
-                        <div className="info-box">
-                            <p className="info-box__label">Specialist</p>
-                            <p className="info-box__value">{appointment.staffName}</p>
+                        {selectedServiceIds.length > 0 && (
+                            <div className="selection-summary">
+                                <strong>Selected:</strong> {selectedServices.map(s => s.name).join(', ')}
+                                <br />
+                                <strong>Total:</strong> ${totalPrice} • {totalDuration} minutes
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Staff Selection Section */}
+                    <div className="form-section">
+                        <h3 className="form-section__title">
+                            <User className="icon-xs" />
+                            Select Specialist
+                        </h3>
+                        <div className="staff-selection">
+                            {staff.map(member => (
+                                <label
+                                    key={member.id}
+                                    className={`staff-option ${selectedStaffId === member.id ? 'staff-option--selected' : ''}`}
+                                >
+                                    <input
+                                        type="radio"
+                                        name="staff"
+                                        value={member.id}
+                                        checked={selectedStaffId === member.id}
+                                        onChange={() => handleStaffChange(member.id)}
+                                        className="staff-option__input"
+                                    />
+                                    <div className="staff-option__avatar">
+                                        {member.name.charAt(0)}
+                                    </div>
+                                    <div className="staff-option__info">
+                                        <span className="staff-option__name">{member.name}</span>
+                                        <span className="staff-option__specialty">{member.specialty}</span>
+                                    </div>
+                                    {selectedStaffId === member.id && (
+                                        <Check className="staff-option__check" />
+                                    )}
+                                </label>
+                            ))}
                         </div>
                     </div>
 
@@ -147,7 +303,7 @@ const EditAppointmentModal = ({ appointment, services, staff, onClose, onUpdate 
                             />
                         </div>
 
-                        {formData.date && (
+                        {formData.date && selectedStaffId && selectedServiceIds.length > 0 && (
                             <div className="form-group">
                                 <label className="form-label">
                                     <Clock className="icon-xs" />
@@ -173,6 +329,12 @@ const EditAppointmentModal = ({ appointment, services, staff, onClose, onUpdate 
                                     </p>
                                 )}
                             </div>
+                        )}
+
+                        {formData.date && (!selectedStaffId || selectedServiceIds.length === 0) && (
+                            <p className="form-helper-text form-helper-text--warning">
+                                Please select services and a specialist to see available time slots.
+                            </p>
                         )}
                     </div>
 
@@ -274,7 +436,7 @@ const EditAppointmentModal = ({ appointment, services, staff, onClose, onUpdate 
                         <button
                             type="submit"
                             className="btn btn--primary"
-                            disabled={loading || !formData.date || !formData.time || success}
+                            disabled={loading || !formData.date || !formData.time || selectedServiceIds.length === 0 || !selectedStaffId || success}
                         >
                             {loading ? 'Updating...' : 'Update Appointment'}
                         </button>

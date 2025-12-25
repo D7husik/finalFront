@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
     Search,
     Filter,
@@ -23,7 +24,8 @@ import { LoadingSpinner, ErrorMessage, ServiceCard, ServiceDetailModal } from '.
  * Home Page Component
  * Long-scroll landing page with multiple sections
  */
-const HomePage = ({ onNavigate }) => {
+const HomePage = () => {
+    const navigate = useNavigate();
     const { services, staff, loading, error, refreshAppointments } = useBooking();
     const { isDarkMode } = useTheme();
     const [searchTerm, setSearchTerm] = useState('');
@@ -115,7 +117,7 @@ const HomePage = ({ onNavigate }) => {
                     <div className="hero-section__cta">
                         <button
                             className="btn btn--gold btn--lg"
-                            onClick={() => onNavigate('booking')}
+                            onClick={() => navigate('/booking')}
                         >
                             Book Appointment
                         </button>
@@ -391,7 +393,7 @@ const HomePage = ({ onNavigate }) => {
                                 <p className="team-card__bio">{member.bio}</p>
                                 <button
                                     className="team-card__btn"
-                                    onClick={() => onNavigate('booking')}
+                                    onClick={() => navigate('/booking')}
                                 >
                                     Book with {member.name.split(' ')[0]}
                                 </button>
@@ -445,7 +447,7 @@ const HomePage = ({ onNavigate }) => {
                         <div className="contact-section__cta">
                             <button
                                 className="btn btn--primary btn--lg"
-                                onClick={() => onNavigate('booking')}
+                                onClick={() => navigate('/booking')}
                             >
                                 Book Your Appointment
                             </button>
@@ -476,7 +478,7 @@ const HomePage = ({ onNavigate }) => {
                 <ServiceDetailModal
                     service={selectedServiceDetail}
                     onClose={() => setSelectedServiceDetail(null)}
-                    onBook={(service) => onNavigate('booking', [service])}
+                    onBook={(service) => navigate('/booking')}
                 />
             )}
         </div>

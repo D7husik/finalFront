@@ -6,7 +6,7 @@
 import { services, staff } from '../data';
 
 // localStorage key for appointments
-const STORAGE_KEY = 'glam_salon_appointments';
+const STORAGE_KEY = 'suulu_salon_appointments';
 
 /**
  * Load appointments from localStorage
